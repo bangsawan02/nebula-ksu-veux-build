@@ -1,4 +1,4 @@
-name: Build Nebula KernelSU-Next (veux)
+name: Build Nebula FolkPatch no-CFI (veux)
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld bc flex bison libssl-dev libelf-dev device-tree-compiler ccache git curl
+          sudo apt-get install -y clang lld bc flex bison libssl-dev libelf-dev device-tree-compiler ccache git curl python3
           clang --version | head -1
           ccache --version | head -1
           nproc
@@ -31,32 +31,24 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-nebula-ksu-${{ hashFiles('.github/workflows/build-nebula-ksu.yml') }}
+          key: ccache-nebula-folkpatch-${{ hashFiles('.github/workflows/build-nebula-ksu.yml') }}
           restore-keys: |
-            ccache-nebula-ksu-
+            ccache-nebula-folkpatch-
 
-      - name: Clone Nebula kernel source (ksu branch)
+      - name: Clone Nebula kernel source (main branch)
         run: |
-          git clone --depth 1 --single-branch --branch ksu https://github.com/dev-sm6375/kernel_xiaomi_sm6375.git kernel-src
+          git clone --depth 1 --single-branch --branch main https://github.com/dev-sm6375/kernel_xiaomi_sm6375.git kernel-src
           cd kernel-src && git log --oneline -3
 
-      - name: Integrate KernelSU-Next (legacy)
-        working-directory: kernel-src
-        run: |
-          curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s legacy
-          ls -ld drivers/kernelsu
-
-      - name: Fix manual hooks for KernelSU-Next
-        working-directory: kernel-src
-        run: |
-          python3 ../fix_hooks.py "$PWD/kernel/reboot.c"
-          grep -n ksu_handle_sys_reboot kernel/reboot.c
-
-      - name: Configure
+      - name: Configure (no CFI / no Shadow Call Stack)
         working-directory: kernel-src
         run: |
           make ARCH=arm64 LLVM=1 O=out vendor/veux-qgki_defconfig
-          grep -E 'CONFIG_KSU=' out/.config
+          scripts/config --file out/.config --disable CFI_CLANG --disable SHADOW_CALL_STACK
+          make ARCH=arm64 LLVM=1 O=out olddefconfig
+          grep -E 'CONFIG_CFI_CLANG|CONFIG_SHADOW_CALL_STACK' out/.config || true
+          grep -q '# CONFIG_CFI_CLANG is not set' out/.config && echo "CFI_CLANG off OK"
+          grep -q '# CONFIG_SHADOW_CALL_STACK is not set' out/.config && echo "SHADOW_CALL_STACK off OK"
 
       - name: Build Image
         working-directory: kernel-src
@@ -65,10 +57,26 @@ jobs:
           ls -lh out/arch/arm64/boot/Image
           ccache --show-stats || true
 
-      - name: Upload Image artifact
+      - name: Download KernelPatch tools (0.13.9)
+        run: |
+          curl -LSs -o kptools https://github.com/bmax121/KernelPatch/releases/download/0.13.9/kptools-linux
+          curl -LSs -o kpimg https://github.com/bmax121/KernelPatch/releases/download/0.13.9/kpimg-android
+          chmod +x kptools
+          ./kptools -v
+          ./kptools -v -k kpimg
+
+      - name: Patch kernel with KernelPatch (FolkPatch)
+        run: |
+          python3 patch_with_fallback.py --kptools ./kptools --kpimg ./kpimg --image kernel-src/out/arch/arm64/boot/Image --out Image_patched
+          ls -lh Image_patched kernel-src/out/arch/arm64/boot/Image
+          ./kptools -i Image_patched -l | head -n 15
+
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: nebula-ksu-next-image
-          path: kernel-src/out/arch/arm64/boot/Image
+          name: nebula-folkpatch-nocfi-image
+          path: |
+            Image_patched
+            kernel-src/out/arch/arm64/boot/Image
           if-no-files-found: error
           retention-days: 90
