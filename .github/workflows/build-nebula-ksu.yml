@@ -1,0 +1,68 @@
+name: Build Nebula KernelSU-Next (veux)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 5G
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h .
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld bc flex bison libssl-dev libelf-dev device-tree-compiler ccache git curl
+          clang --version | head -1
+          ccache --version | head -1
+          nproc
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-nebula-ksu-${{ hashFiles('.github/workflows/build-nebula-ksu.yml') }}
+          restore-keys: |
+            ccache-nebula-ksu-
+
+      - name: Clone Nebula kernel source (ksu branch)
+        run: |
+          git clone --depth 1 --single-branch --branch ksu https://github.com/dev-sm6375/kernel_xiaomi_sm6375.git kernel-src
+          cd kernel-src && git log --oneline -3
+
+      - name: Integrate KernelSU-Next (legacy)
+        working-directory: kernel-src
+        run: |
+          curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s legacy
+          ls -ld drivers/kernelsu
+
+      - name: Configure
+        working-directory: kernel-src
+        run: |
+          make ARCH=arm64 LLVM=1 O=out vendor/veux-qgki_defconfig
+          grep -E 'CONFIG_KSU=' out/.config
+
+      - name: Build Image
+        working-directory: kernel-src
+        run: |
+          make ARCH=arm64 LLVM=1 O=out -j$(nproc) CC="ccache clang" Image
+          ls -lh out/arch/arm64/boot/Image
+          ccache --show-stats || true
+
+      - name: Upload Image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nebula-ksu-next-image
+          path: kernel-src/out/arch/arm64/boot/Image
+          if-no-files-found: error
+          retention-days: 90
