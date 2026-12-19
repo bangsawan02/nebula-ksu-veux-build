@@ -46,6 +46,12 @@ jobs:
           curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s legacy
           ls -ld drivers/kernelsu
 
+      - name: Fix manual hooks for KernelSU-Next
+        working-directory: kernel-src
+        run: |
+          python3 ../fix_hooks.py "$PWD/kernel/reboot.c"
+          grep -n ksu_handle_sys_reboot kernel/reboot.c
+
       - name: Configure
         working-directory: kernel-src
         run: |
