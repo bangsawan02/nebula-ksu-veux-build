@@ -27,14 +27,6 @@ jobs:
           ccache --version | head -1
           nproc
 
-      - name: Restore ccache
-        uses: actions/cache@v4
-        with:
-          path: ${{ github.workspace }}/.ccache
-          key: ccache-nebula-folkpatch-${{ hashFiles('.github/workflows/build-nebula-ksu.yml') }}
-          restore-keys: |
-            ccache-nebula-folkpatch-
-
       - name: Clone Nebula kernel source (main branch)
         run: |
           git clone --depth 1 --single-branch --branch main https://github.com/dev-sm6375/kernel_xiaomi_sm6375.git kernel-src
@@ -54,13 +46,12 @@ jobs:
       - name: Build Image
         working-directory: kernel-src
         run: |
-          make ARCH=arm64 LLVM=1 O=out -j$(nproc) CC="ccache clang" Image
+          make ARCH=arm64 LLVM=1 O=out -j$(nproc) Image
           ls -lh out/arch/arm64/boot/Image
           grep -E 'CONFIG_CFI_CLANG|CONFIG_SHADOW_CALL_STACK' out/.config || true
           ! grep -q '^CONFIG_CFI_CLANG=y' out/.config
           ! grep -q '^CONFIG_SHADOW_CALL_STACK=y' out/.config
           echo "post-build config OK (no CFI/SCS)"
-          ccache --show-stats || true
 
       - name: Download KernelPatch tools (0.13.9)
         run: |
@@ -75,6 +66,14 @@ jobs:
           python3 patch_with_fallback.py --kptools ./kptools --kpimg ./kpimg --image kernel-src/out/arch/arm64/boot/Image --out Image_patched
           ls -lh Image_patched kernel-src/out/arch/arm64/boot/Image
           ./kptools -i Image_patched -l | head -n 15
+
+      - name: Verify final kernel ikconfig (no CFI/SCS)
+        run: |
+          ./kptools -i Image_patched -f > /tmp/ikconfig.txt 2>/dev/null || true
+          grep -E 'CONFIG_CFI_CLANG|CONFIG_SHADOW_CALL_STACK|CONFIG_LTO' /tmp/ikconfig.txt || true
+          if grep -q '^CONFIG_CFI_CLANG=y' /tmp/ikconfig.txt; then echo "CFI still ON in final kernel"; exit 1; fi
+          if grep -q '^CONFIG_SHADOW_CALL_STACK=y' /tmp/ikconfig.txt; then echo "SCS still ON in final kernel"; exit 1; fi
+          echo "final kernel ikconfig OK (no CFI/SCS)"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
