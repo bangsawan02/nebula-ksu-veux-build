@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld bc flex bison libssl-dev libelf-dev device-tree-compiler ccache git curl python3
+          sudo apt-get install -y clang lld llvm bc flex bison libssl-dev libelf-dev device-tree-compiler ccache git curl python3
           clang --version | head -1
           ccache --version | head -1
           nproc
