@@ -44,17 +44,22 @@ jobs:
         working-directory: kernel-src
         run: |
           make ARCH=arm64 LLVM=1 O=out vendor/veux-qgki_defconfig
-          scripts/config --file out/.config --disable CFI_CLANG --disable SHADOW_CALL_STACK
+          scripts/config --file out/.config --disable CFI_CLANG --disable SHADOW_CALL_STACK --disable LTO_CLANG --enable LTO_NONE
           make ARCH=arm64 LLVM=1 O=out olddefconfig
-          grep -E 'CONFIG_CFI_CLANG|CONFIG_SHADOW_CALL_STACK' out/.config || true
-          grep -q '# CONFIG_CFI_CLANG is not set' out/.config && echo "CFI_CLANG off OK"
-          grep -q '# CONFIG_SHADOW_CALL_STACK is not set' out/.config && echo "SHADOW_CALL_STACK off OK"
+          grep -E 'CONFIG_CFI_CLANG|CONFIG_SHADOW_CALL_STACK|CONFIG_LTO' out/.config || true
+          ! grep -q '^CONFIG_CFI_CLANG=y' out/.config
+          ! grep -q '^CONFIG_SHADOW_CALL_STACK=y' out/.config
+          grep -q '^CONFIG_LTO_NONE=y' out/.config && echo "no-CFI/no-SCS config OK"
 
       - name: Build Image
         working-directory: kernel-src
         run: |
           make ARCH=arm64 LLVM=1 O=out -j$(nproc) CC="ccache clang" Image
           ls -lh out/arch/arm64/boot/Image
+          grep -E 'CONFIG_CFI_CLANG|CONFIG_SHADOW_CALL_STACK' out/.config || true
+          ! grep -q '^CONFIG_CFI_CLANG=y' out/.config
+          ! grep -q '^CONFIG_SHADOW_CALL_STACK=y' out/.config
+          echo "post-build config OK (no CFI/SCS)"
           ccache --show-stats || true
 
       - name: Download KernelPatch tools (0.13.9)
